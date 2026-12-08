@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ordinate"
+version = "0.1.0"
+description = "Open-source desktop app for scientific graphing and data analysis"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = ["PySide6-Essentials>=6.7", "numpy>=2.0", "scipy>=1.13", "matplotlib>=3.9", "openpyxl>=3.1"]
+
+[project.gui-scripts]
+ordinate = "ordinate.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pyinstaller>=6.10"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ordinate"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

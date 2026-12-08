@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ordinate
+Comment=Scientific graphing and data analysis
+Exec=ordinate %f
+Icon=ordinate
+Categories=Science;Education;DataVisualization;
+StartupWMClass=ordinate
