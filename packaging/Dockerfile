@@ -12,4 +12,4 @@ COPY src src
 COPY tests tests
 COPY packaging packaging
 RUN uv sync -q
-CMD QT_QPA_PLATFORM=offscreen uv run pytest -q && packaging/build-linux.sh && xvfb-run -a dist/ordinate/ordinate --smoke-test && cp dist/*.tar.gz /out/
+CMD QT_QPA_PLATFORM=offscreen uv run pytest -q && packaging/build-linux.sh && xvfb-run -a dist/ordinate/ordinate --smoke-test && cp dist/*.tar.gz dist/*.deb /out/

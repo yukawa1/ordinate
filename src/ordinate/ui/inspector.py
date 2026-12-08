@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBo
                                QVBoxLayout, QWidget)
 
 from ..core import dates
-from ..core.render import ERRORS, KINDS, PALETTE, axis_date, plot_label, projection
+from ..core.render import ERRORS, KINDS, PALETTE, STAT, axis_date, plot_label, projection
 
 LINES = [("Solid", "-"), ("Dashed", "--"), ("Dotted", ":"), ("Dash-dot", "-."), ("None", "none")]
 MARKERS = [("Circle", "o"), ("Square", "s"), ("Triangle", "^"), ("Diamond", "D"), ("Plus", "+"), ("Cross", "x"), ("Dot", ".")]
@@ -19,13 +19,15 @@ LOCS = [(s.capitalize(), s) for s in ("best", "upper left", "upper right", "lowe
 MAPS = [(m.capitalize(), m) for m in ("viridis", "cividis", "magma", "inferno", "coolwarm", "gray")]
 
 _LINES = {"line", "line+symbol", "step", "area", "polar", "line3d"}
-_SYMBOLS = {"scatter", "line+symbol", "polarscatter", "scatter3d", "bubble", "colormap"}
+_SYMBOLS = {"scatter", "line+symbol", "polarscatter", "scatter3d", "bubble", "colormap", "strip"}
 _DRAWN = {"arrow", "line", "rect", "ellipse", "hline", "vline"}
 _WORDS = {"text", "hline", "vline"}
 # Plot settings that apply only to some plot types; the others are hidden.
 RELEVANT = {"line_style": _LINES, "line_width": _LINES, "marker": _SYMBOLS, "marker_size": _SYMBOLS, "bins": {"histogram"},
-            "cmap": {"contour", "heatmap", "colormap", "surface"}, "text": _WORDS, "size": _WORDS, "yerr_id": set(ERRORS), "xerr_id": set(ERRORS) - {"column"}, "at_y": {"hline"}, "at_x": {"vline"}, "bold": {"text"}, "italic": {"text"}, "rotation": {"text"},
+            "cmap": {"contour", "heatmap", "colormap", "surface"}, "text": _WORDS, "size": _WORDS, "yerr_id": set(ERRORS), "xerr_id": set(ERRORS) - {"column"}, "group_id": set(STAT), "show_points": set(STAT) - {"strip"}, "spread": {"meanbar"}, "at_y": {"hline"}, "at_x": {"vline"}, "bold": {"text"}, "italic": {"text"}, "rotation": {"text"},
             "stroke": _DRAWN, "outline": _DRAWN, "filled": {"rect", "ellipse"}, "fill": {"rect", "ellipse"}}
+SPREADS = [("Standard deviation", "sd"), ("Standard error", "sem"), ("95% confidence", "ci"), ("None", "none")]
+SIGNIF = [("No", ""), ("Welch t-tests", "welch"), ("Mann-Whitney tests", "mw")]
 # Section that holds the settings of each thing that can be selected on the page.
 SECTION = {"object": "Text and shapes", "plot": "Plot", "legend": "Layer and legend", "title": "Layer and legend", "layer": "Layer and legend",
            "x": "X axis", "xlabel": "X axis", "y": "Y axis", "ylabel": "Y axis"}
@@ -90,6 +92,10 @@ class Inspector(QScrollArea):
             self._columns(f, f"{a.upper()} error ±", P, f"{a}err_id", f"{a}err_id")
             self._columns(f, f"{a.upper()} error +", P, f"{a}err_hi_id", f"{a}err_id")
             self._columns(f, f"{a.upper()} error −", P, f"{a}err_lo_id", f"{a}err_id")
+        self._columns(f, "Group by", P, "group_id", "group_id")
+        self._columns(f, "Split by", P, "split_id", "group_id")
+        self._combo(f, "Error bars", P, "spread", SPREADS)
+        self._check(f, "Show data points", P, "show_points")
         self._combo(f, "Line", P, "line_style", LINES)
         self._spin(f, "Line width", P, "line_width", 0.1, 20, 0.5)
         self._combo(f, "Symbol", P, "marker", MARKERS)
@@ -120,6 +126,9 @@ class Inspector(QScrollArea):
         self._spin(f, "Legend text size", L, "legend_size", 0, 100, 1, "Automatic")
         self._spin(f, "Legend columns", L, "legend_columns", 1, 10, 1, "1")
         self._check(f, "Legend frame", L, "legend_frame")
+        f = self._group(lay, "Compare groups")
+        self._combo(f, "Mark differences", L, "signif", SIGNIF)
+        f.addRow(QLabel("* p < 0.05, ** p < 0.01, *** p < 0.001, corrected for the number of comparisons (Holm)", objectName="muted", wordWrap=True))
         for name in ("x", "y"):
             A = lambda name=name: getattr(self.layer, name) if self.layer else None
             f = self._group(lay, f"{name.upper()} axis")
@@ -294,7 +303,7 @@ class Inspector(QScrollArea):
             fn()
         la = self.layer
         kinds = {p.kind for p in la.plots}
-        for title, on in (("Text and shapes", self.shape is not None), ("Panels", len(g.boxes()) > 1), ("Polar", projection(la) == "polar"),
+        for title, on in (("Text and shapes", self.shape is not None), ("Panels", len(g.boxes()) > 1), ("Compare groups", bool(kinds & set(STAT))), ("Polar", projection(la) == "polar"),
                           ("Z axis and color scale", bool(kinds & {"contour", "heatmap", "colormap", "surface", "scatter3d", "line3d"}))):
             head, box = self.sections[title]
             head.setVisible(on)

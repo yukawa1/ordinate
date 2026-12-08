@@ -350,6 +350,10 @@ class Plot:
     marker_size: float = 5.0
     alpha: float = 1.0
     bins: int = 0                 # histogram; 0 = automatic
+    group_id: str | None = None   # statistics graphs: column with the group of each value
+    split_id: str | None = None   # and one that divides each group again, in different colours
+    show_points: bool = False     # statistics graphs: also draw every value
+    spread: str = "sd"            # error bars of means: sd | sem | ci | none
     cmap: str = "viridis"
     visible: bool = True
     in_legend: bool = True
@@ -402,6 +406,7 @@ class Layer:
     azim: float = -60.0
     degrees: bool = True            # polar graphs: angles are in degrees
     north: bool = False             # polar graphs: zero is at the top
+    signif: str = ""                # statistics graphs: mark groups that differ; "" | welch | mw
     id: str = field(default_factory=new_id)
     plots: list[Plot] = field(default_factory=list)
 

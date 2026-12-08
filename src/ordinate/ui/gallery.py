@@ -7,7 +7,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QDialog, QGridLayout, QLabel, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
-from ..core.render import plots_for
+from ..core.render import groupings, plots_for
 from .thumbs import THUMBS
 
 # (name, plot type, layout)
@@ -15,7 +15,8 @@ GROUPS = {
     "Lines and points": [("Line", "line", "single"), ("Scatter", "scatter", "single"), ("Line + symbol", "line+symbol", "single"),
                          ("Step", "step", "single"), ("Area", "area", "single"), ("Column", "column", "single")],
     "Several plots": [("Stacked", "line", "panels"), ("Side by side", "line", "side"), ("Grid", "line", "grid"), ("Double Y", "line", "double_y")],
-    "Distributions": [("Histogram", "histogram", "single"), ("Box", "box", "single"), ("Violin", "violin", "single")],
+    "Distributions": [("Histogram", "histogram", "single"), ("Box", "box", "single"), ("Violin", "violin", "single"),
+                      ("Mean ± error", "meanbar", "single"), ("Data points", "strip", "single")],
     "Three columns (X, Y, Z)": [("Heatmap", "heatmap", "single"), ("Contour", "contour", "single"), ("Color-mapped", "colormap", "single"),
                                 ("Bubble", "bubble", "single"), ("3D scatter", "scatter3d", "single"), ("3D line", "line3d", "single"),
                                 ("3D surface", "surface", "single")],
@@ -41,12 +42,14 @@ def suggest(sheet, cols) -> list[tuple[str, str]]:
     if any(c.role == "Z" for c in (cols or sheet.columns)):
         out = [("heatmap", "single"), ("surface", "single"), ("contour", "single"), ("scatter3d", "single")]
     else:
-        ys = [c for c in cols if c.role == "Y"] or [c for c in sheet.columns if c.role == "Y"]
+        ys = [c for c in cols if c.role == "Y" and not c.is_text] or [c for c in sheet.columns if c.role == "Y" and not c.is_text]
         x = sheet.x_for(ys[0]) if ys else None
         errors = any(sheet.errors_for(y, sheet.x_for(y)) for y in ys)
         if not ys:
             return []
-        if x is not None and x.is_text:
+        if groupings(sheet, cols, x):
+            out = [("box", "single"), ("meanbar", "single"), ("strip", "single"), ("violin", "single")]
+        elif x is not None and x.is_text:
             out = [("column", "single"), ("scatter", "single"), ("box", "single")]
         elif x is None:
             out = [("histogram", "single"), ("box", "single"), ("line", "single")]
@@ -54,7 +57,7 @@ def suggest(sheet, cols) -> list[tuple[str, str]]:
             out = [("line", "single"), ("line+symbol", "single")]
         else:
             out = [("scatter", "single"), ("line+symbol", "single")] if errors else [("line", "single"), ("scatter", "single"), ("line+symbol", "single")]
-        if 2 <= len(ys) <= 8 and (x is None or not x.is_text):
+        if 2 <= len(ys) <= 8 and (x is None or not x.is_text) and not groupings(sheet, cols, x):
             out += [("line", "panels"), ("line", "side")] + ([("line", "double_y")] if len(ys) == 2 else [])
     return [k for k in out if not problem(sheet, cols, *k)][:COLUMNS]
 

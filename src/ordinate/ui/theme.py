@@ -169,8 +169,8 @@ QPushButton:focus { border-color: %(accent)s; }
 QPushButton:default, #primary { background: %(accent)s; border-color: %(accent)s; color: %(on_accent)s; font-weight: 600; }
 QPushButton:disabled { background: transparent; border-color: %(border)s; color: %(muted)s; }
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator, QTableView::indicator, QTreeView::indicator { width: 15px; height: 15px; border: 1px solid %(muted)s; border-radius: 4px; background: %(field)s; }
-QCheckBox::indicator:checked, QTableView::indicator:checked, QTreeView::indicator:checked { background: %(accent)s; border-color: %(accent)s; image: url(%(tick)s); }
+QCheckBox::indicator, QListView::indicator, QTableView::indicator, QTreeView::indicator { width: 15px; height: 15px; border: 1px solid %(muted)s; border-radius: 4px; background: %(field)s; }
+QCheckBox::indicator:checked, QListView::indicator:checked, QTableView::indicator:checked, QTreeView::indicator:checked { background: %(accent)s; border-color: %(accent)s; image: url(%(tick)s); }
 QCheckBox:focus { color: %(accent)s; }
 #regionbar { background: %(surface)s; border-top: 1px solid %(border)s; }
 #step:checked { background: %(select)s; border-color: %(accent)s; font-weight: 600; }

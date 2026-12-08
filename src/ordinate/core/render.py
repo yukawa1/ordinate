@@ -6,12 +6,14 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.mathtext import MathTextParser
-from matplotlib.patches import Ellipse, FancyArrowPatch, Rectangle
+from matplotlib.patches import Ellipse, FancyArrowPatch, Patch, Rectangle
 from matplotlib import colors as mcolors
 from matplotlib import dates as mdates
 from matplotlib.lines import Line2D
 from matplotlib.ticker import AutoMinorLocator, EngFormatter, FixedFormatter, FixedLocator, FuncFormatter, LogFormatterSciNotation, MaxNLocator, MultipleLocator, NullLocator, ScalarFormatter
 from scipy.interpolate import griddata
+from scipy.stats import mannwhitneyu, ttest_ind
+from scipy.stats import t as tdist
 
 from .formula import FormulaError, evaluate
 from .model import Graph, Layer, Plot, Project, Shape
@@ -23,9 +25,10 @@ mpl.rcParams["pdf.fonttype"] = 42
 # Okabe-Ito order: distinguishable with colour-vision deficiency.
 PALETTE = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#8C6D31"]
 KINDS = {"line": "Line", "scatter": "Scatter", "line+symbol": "Line + symbol", "step": "Step", "area": "Area",
-         "column": "Column", "histogram": "Histogram", "box": "Box", "violin": "Violin", "contour": "Contour (XYZ)",
+         "column": "Column", "histogram": "Histogram", "box": "Box", "violin": "Violin", "meanbar": "Mean with error bars", "strip": "Data points", "contour": "Contour (XYZ)",
          "band": "Band", "heatmap": "Heatmap (XYZ)", "bubble": "Bubble", "colormap": "Color-mapped scatter", "polar": "Polar line",
          "polarscatter": "Polar scatter", "scatter3d": "3D scatter", "line3d": "3D line", "surface": "3D surface"}
+STAT = ("box", "violin", "meanbar", "strip")   # one shape for each group of values
 POLAR = ("polar", "polarscatter")
 THREE = ("scatter3d", "line3d", "surface")
 XYZ = ("contour", "heatmap", "bubble", "colormap", *THREE)     # plot types that need a third column
@@ -66,7 +69,7 @@ def _resolve(p: Plot, project: Project):
     z = get(p.z_id)
     errs = {k: v for k in ERR if (v := get(getattr(p, k + "_id"))) is not None} if p.kind in ERRORS else {}
     n = min([len(xv), len(yv)] + ([len(z)] if z is not None else []))
-    if p.kind in ("histogram", "box", "violin"):
+    if p.kind in ("histogram", *STAT):
         n = len(yv)
         xv = np.arange(n)
     # A point without an error is still a point.
@@ -94,7 +97,7 @@ def axis_date(layer: Layer, project: Project, which: str) -> str:
     for p in layer.plots:
         s = project.sheet(p.sheet_id)
         c = s.column(p.x_id if which == "x" else p.y_id) if s and (which != "x" or p.x_id) else None
-        if c is not None and c.date and p.kind not in ("histogram", "box", "violin"):
+        if c is not None and c.date and p.kind not in ("histogram", *STAT):
             return c.date
     return ""
 
@@ -206,13 +209,131 @@ def plots_for(sheet, cols, kind) -> list[Plot]:
                              "If your data is a matrix, first choose Worksheet > Stack Columns.")
         return [Plot(kind, sheet.id, x.id, y.id, z.id, alpha=0.6 if kind == "bubble" else 1.0) for x, y, z in out]
     ys = [c for c in cols if c.role == "Y"] or [c for c in sheet.columns if c.role == "Y"]
+    if kind in STAT:
+        ys = [c for c in ys if not c.is_text] or [c for c in sheet.columns if c.role == "Y" and not c.is_text]
     if not ys:
         raise ValueError("This sheet has no Y column. Right-click a column and choose Set as > Y.")
     out = []
     for y in ys:
         x = sheet.x_for(y)
+        if kind in STAT:
+            by = [*(c.id for c in groupings(sheet, cols, x)), None, None]
+            out.append(Plot(kind, sheet.id, x.id if x else None, y.id, group_id=by[0], split_id=by[1], show_points=kind == "meanbar"))
+            continue
         out.append(Plot(kind, sheet.id, x.id if x else None, y.id, **(sheet.errors_for(y, x) if kind in ERRORS else {})))
     return out
+
+
+def groupings(sheet, cols, x=None) -> list:
+    """Columns whose texts repeat, so that they divide the values into groups: those selected, otherwise the first one."""
+    def repeats(c):
+        seen = [t for t in c.values.tolist() if t] if c.is_text else []
+        return 0 < len(set(seen)) < len(seen)
+    return [c for c in cols if repeats(c)][:2] or [c for c in ([x] if x is not None and x.is_text else sheet.columns) if repeats(c)][:1]
+
+
+def _names(column, n) -> np.ndarray | None:
+    return None if column is None else np.array([column.text(i) if i < len(column.values) else "" for i in range(n)])
+
+
+def _draw_stat(ax, layer: Layer, stat, first_color: int) -> tuple[list, list]:
+    """Boxes, violins, means and points. Returns (names under the axis, entries of the legend)."""
+    cats, spots = [], []                 # names; (category, colour series, values, plot)
+    by_group = any(g is not None for *_, g, _ in stat)
+    series: dict = {}                    # (plot, part) -> (legend text, color)
+    for p, v, label, color, group, part in stat:
+        group = group if group is not None else np.full(len(v), label)
+        ok = np.isfinite(v) & (group != "") & (part != "" if part is not None else True)
+        v, group, part = v[ok], group[ok], part[ok] if part is not None else None
+        home = object() if not by_group else None       # without groups each curve has its own place, even if names repeat
+        for sub in [None] if part is None else dict.fromkeys(part.tolist()):
+            key = (p.id, sub)
+            many = sum(q.id != p.id for q, *_ in stat) > 0
+            series[key] = (label if sub is None else f"{label}, {sub}" if many else sub,
+                           color if sub is None else PALETTE[(first_color + len(series)) % len(PALETTE)], p)
+            for name in dict.fromkeys(group.tolist()):
+                spot = (home, name)
+                if spot not in cats:
+                    cats.append(spot)
+                w = v[(group == name) & (part == sub if sub is not None else True)]
+                if len(w):
+                    spots.append((cats.index(spot), key, w))
+    side = list(series) if by_group or any(k[1] is not None for k in series) else []    # drawn next to each other
+    if not by_group and side:            # each curve is a place, its parts are side by side
+        side = list(dict.fromkeys(k[1] for k in series))
+    row = lambda key: 0 if len(side) < 2 else side.index(key if by_group else key[1])
+    m = max(1, len(side))
+    places = []
+    for c, key, v in spots:
+        _, color, p = series[key]
+        pos, wide = c + 1 + (row(key) - (m - 1) / 2) * 0.8 / m, 1 / m if m == 1 else 0.9 / m
+        top = float(v.max())
+        if p.kind == "box":
+            b = ax.boxplot([v], positions=[pos], widths=0.5 * wide * (1 if m == 1 else 1.4), patch_artist=True, manage_ticks=False,
+                           showfliers=not p.show_points)
+            b["boxes"][0].set(facecolor=color, alpha=0.5 * p.alpha)
+            b["medians"][0].set(color="black")
+        elif p.kind == "violin" and len(v) > 1 and np.ptp(v) > 0:
+            b = ax.violinplot([v], positions=[pos], showmedians=True, widths=0.7 * wide)
+            for k, a in b.items():
+                for body in a if k == "bodies" else [a]:
+                    body.set(color=color, alpha=0.5 * p.alpha) if k == "bodies" else body.set(color=color)
+            top = float(v.max() + 0.1 * np.ptp(v))
+        elif p.kind == "meanbar":
+            sd = v.std(ddof=1) if len(v) > 1 else np.nan
+            e = {"sd": sd, "sem": sd / np.sqrt(len(v)), "ci": sd / np.sqrt(len(v)) * tdist.ppf(0.975, max(1, len(v) - 1))}.get(p.spread)
+            ax.bar(pos, v.mean(), 0.7 * wide, color=color, alpha=0.55 * p.alpha, edgecolor=color)
+            if e is not None and np.isfinite(e):
+                ax.errorbar(pos, v.mean(), e, color="black", capsize=4, lw=1.2, fmt="none", zorder=4)
+                top = max(top if p.show_points else 0.0, float(v.mean() + e))
+        if p.kind == "strip" or p.show_points:
+            jitter = np.random.default_rng(len(places)).uniform(-0.16, 0.16, len(v)) * wide
+            ax.plot(pos + jitter, v, ls="none", marker=p.marker, ms=p.marker_size * 0.8, color=color, mec="white", mew=0.4, zorder=3,
+                    alpha=0.8 * p.alpha)
+        if p.kind == "strip":
+            ax.plot([pos - 0.22 * wide, pos + 0.22 * wide], [v.mean()] * 2, color="black", lw=1.8, zorder=4)
+        places.append((c, pos, v, top))
+    if layer.signif:
+        _brackets(ax, layer, places, m)
+    key = [(Patch(facecolor=c, alpha=0.6 * p.alpha), safe_text(t), p.id) for t, c, p in series.values() if p.in_legend]
+    if not by_group and side:
+        key = list({t.rsplit(", ", 1)[-1]: (h, t.rsplit(", ", 1)[-1], i) for h, t, i in reversed(key)}.values())[::-1]
+    return [name for _, name in cats], key if len(side) > 1 else []
+
+
+def _brackets(ax, layer: Layer, places, m) -> None:
+    """Mark groups that differ significantly. P values are corrected for the number of comparisons (Holm)."""
+    todo = [(a, b) for i, a in enumerate(places) for b in places[i + 1:] if (m == 1 or a[0] == b[0]) and len(a[2]) > 1 and len(b[2]) > 1]
+    if not todo or len(todo) > 60:
+        return
+    found = []
+    for a, b in todo:
+        with np.errstate(all="ignore"):
+            p = (ttest_ind(a[2], b[2], equal_var=False) if layer.signif == "welch" else mannwhitneyu(a[2], b[2], alternative="two-sided")).pvalue
+        found.append((p if np.isfinite(p) else 1.0, a, b))
+    found.sort(key=lambda f: f[0])
+    log = layer.y.scale == "log"
+    if log and min(float(v.min()) for *_, v, _ in places) <= 0:
+        return
+    go, back = (np.log10, lambda u: 10**u) if log else (lambda u: u, lambda u: u)
+    low = min(float(go(v.min())) for *_, v, _ in places)
+    if not log and any(p.kind == "meanbar" for p in layer.plots):
+        low = min(low, 0.0)
+    high = max(float(go(t)) for *_, t in places)
+    step = 0.075 * ((high - low) or 1.0)
+    level, worst, marks = {x: float(go(t)) for _, x, _, t in places}, 0.0, []
+    for i, (p, a, b) in enumerate(found):
+        worst = max(worst, min(1.0, p * (len(found) - i)))
+        if worst < 0.05:
+            marks.append((worst, *sorted((a[1], b[1]))))
+    for p, x1, x2 in sorted(marks, key=lambda q: q[2] - q[1]):
+        under = [x for x in level if x1 <= x <= x2]
+        y = max(level[x] for x in under) + step
+        for x in under:
+            level[x] = y + 0.35 * step
+        ax.plot([x1, x1, x2, x2], [back(y - 0.25 * step), back(y), back(y), back(y - 0.25 * step)], color="black", lw=1, zorder=5)
+        ax.text((x1 + x2) / 2, back(y - 0.1 * step), "***" if p < 0.001 else "**" if p < 0.01 else "*", ha="center", va="bottom", zorder=5)
+        ax.plot([x1], [back(y + step)], alpha=0)      # room for the stars
 
 
 def family(kind: str) -> str:
@@ -334,6 +455,10 @@ def _draw_layer(ax, layer: Layer, project: Project, fig, first_color: int, right
             x = np.array([cats.index(t) for t in x], dtype=float)
         if p.kind in POINTS:
             fig.parts["points"][p.id] = (ax, x, y)
+        sheet = project.sheet(p.sheet_id)
+        gcol = sheet.column(p.group_id) if p.kind in STAT and p.group_id else None
+        scol = sheet.column(p.split_id) if p.kind in STAT and p.split_id else None
+        gnames, snames = _names(gcol, len(y)), _names(scol, len(y))
         bad = ycol.mask_array(len(y))
         if xcol is not None:
             bad |= xcol.mask_array(len(y))
@@ -342,7 +467,7 @@ def _draw_layer(ax, layer: Layer, project: Project, fig, first_color: int, right
                 ax.plot(x[bad], y[bad], ls="none", marker="x", color="#A0A0A0", ms=p.marker_size + 1, zorder=1.9)
         if (bad | out).any():
             keep = ~(bad | out)
-            x, y, z = (None if a is None else a[keep] for a in (x, y, z))
+            x, y, z, gnames, snames = (None if a is None else a[keep] for a in (x, y, z, gnames, snames))
             errs = {n: e[keep] for n, e in errs.items()}
             if not np.any(np.isfinite(y)):
                 continue
@@ -373,8 +498,8 @@ def _draw_layer(ax, layer: Layer, project: Project, fig, first_color: int, right
             v = y[np.isfinite(y)]
             edges = np.histogram_bin_edges(v, p.bins or "sturges")
             h = ax.hist(v, edges, color=color, alpha=0.75 * p.alpha, edgecolor="white", lw=0.6, label=label)[2]
-        elif p.kind in ("box", "violin"):
-            stat.append((p, y[np.isfinite(y)], label, color))
+        elif p.kind in STAT:
+            stat.append((p, y, label, color, gnames, snames))
         elif p.kind in POLAR:
             if p.kind == "polarscatter":
                 line["ls"] = "none"
@@ -395,22 +520,15 @@ def _draw_layer(ax, layer: Layer, project: Project, fig, first_color: int, right
         if h is not None and p.in_legend and p.kind not in ("contour", "heatmap", "colormap", "surface"):
             handles.append((h, label, p.id))
         if not xlab:
-            xlab = ycol.axis_label if p.kind == "histogram" else ("" if p.kind in ("box", "violin") else xcol.axis_label if xcol else "Row")
+            xlab = ycol.axis_label if p.kind == "histogram" else ((gcol.axis_label if gcol else "") if p.kind in STAT else xcol.axis_label if xcol else "Row")
         if not ylab:
             ylab = "Count" if p.kind == "histogram" else ycol.axis_label
-    for pos, (p, v, _, color) in enumerate(stat, 1):
-        if p.kind == "box":
-            b = ax.boxplot([v], positions=[pos], widths=0.5, patch_artist=True, manage_ticks=False)
-            b["boxes"][0].set(facecolor=color, alpha=0.5 * p.alpha)
-            b["medians"][0].set(color="black")
-        elif len(v) > 1 and np.ptp(v) > 0:
-            b = ax.violinplot([v], positions=[pos], showmedians=True, widths=0.7)
-            for body in b["bodies"]:
-                body.set(facecolor=color, alpha=0.5 * p.alpha)
     if stat:
-        ax.set_xticks(range(1, len(stat) + 1), [s[2] for s in stat])
-        ax.set_xlim(0.4, len(stat) + 0.6)
-        if len(stat) > 1:
+        names, key = _draw_stat(ax, layer, stat, first_color)
+        handles += key
+        ax.set_xticks(range(1, len(names) + 1), [safe_text(n) for n in names], rotation=0 if len(names) < 8 else 45)
+        ax.set_xlim(0.4, len(names) + 0.6)
+        if len({p.y_id for p, *_ in stat}) > 1:
             ylab = ""
     elif cats:
         ax.set_xticks(range(len(cats)), cats, rotation=0 if len(cats) < 8 else 45)

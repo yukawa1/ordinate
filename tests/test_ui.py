@@ -1210,3 +1210,81 @@ def test_every_gallery_type_draws(win):
         if kind == "surface":
             continue
         assert isinstance(win.plot(kind, layout), mw.GraphView), kind
+
+
+def test_compare_from_fit(win, monkeypatch):
+    from ordinate.ui.compare_dialog import CompareDialog
+    monkeypatch.setattr(CompareDialog, "exec", lambda self: (self.use(), True)[1])
+    monkeypatch.setattr(FitDialog, "exec", lambda self: self.result is not None)
+    win.fit(True)
+    op = win.doc.project.operations[0]
+    assert op.kind == "fit" and op.params["kind"] == "Gaussian"
+
+
+@pytest.mark.parametrize("from_graph", [False, True])
+def test_global_fit_dialog(win, monkeypatch, from_graph):
+    from ordinate.ui.global_dialog import GlobalDialog
+    s = win._book_view().sheet
+    x = s.columns[0].values
+    s.columns[1].values, s.columns[2].values = 1 + 2 * np.exp(-x / 3), 1 + 5 * np.exp(-x / 3)
+    win.doc.commit("d")
+    if from_graph:
+        win.plot("scatter")
+
+    def drive(self):
+        if not self.result:
+            self.kind.setCurrentText("Exponential decay")
+            for i in (0, 2):
+                self.table.item(i, 1).setCheckState(Qt.CheckState.Checked)
+            assert not self.ok.isEnabled()
+            self.run()
+        assert self.result.parts[1].values == pytest.approx([1, 5, 3], rel=1e-4)
+        return True
+    monkeypatch.setattr(GlobalDialog, "exec", drive)
+    win.global_fit()
+    g = win.doc.project.graphs[0]
+    assert len(win.doc.project.graphs) == 1 and len(g.layers[0].plots) == 4
+    assert g.layers[0].plots[2].color == g.layers[0].plots[0].color
+    win.show_item(win.doc.project.books[0].id).show_sheet(win.doc.project.operations[0].outputs[0][0])
+    win.change_op()
+    assert not win.doc.project.operations[0].error
+    win.doc.undo()
+    win.doc.undo()
+    assert not win.doc.project.operations
+
+
+def test_global_dialog_bad_input(win):
+    from ordinate.ui.global_dialog import GlobalDialog
+    s = win._book_view().sheet
+    d = GlobalDialog(win, win.doc.project, [[s.id, s.columns[0].id, c.id, None, c.name] for c in s.columns[1:3]])
+    d.table.item(0, 2).setText("abc")
+    d.run()
+    assert "not a number" in d.text.toPlainText() and d.result is None
+    d.kind.setCurrentText(CUSTOM)
+    d.expr.setText("a*(")
+    d.expr.editingFinished.emit()
+    d.run()
+    assert d.result is None
+    d.expr.setText("a*x+b")
+    d.expr.editingFinished.emit()
+    d.list.item(0).setCheckState(Qt.CheckState.Unchecked)
+    d.run()
+    assert "at least two" in d.text.toPlainText()
+
+
+def test_statistics_by_group(win, monkeypatch):
+    s = win._book_view().sheet
+    s.columns[0].values, s.columns[1].values = np.repeat(["a", "b"], 10), np.arange(20.)
+    win.doc.commit("d")
+    out = []
+    monkeypatch.setattr(win, "write_log", out.append)
+    v = win._book_view()
+    monkeypatch.setattr(v, "selected", lambda: v.sheet.columns[:2])
+    win.run_stat("One-way ANOVA", analysis.anova)
+    assert "a - b: -10" in out[0]
+    from ordinate.ui.gallery import suggest
+    assert suggest(v.sheet, v.selected())[0] == ("box", "single")
+    gv = win.plot("meanbar")
+    p = gv.graph.layers[0].plots[0]
+    win.inspector.show_graph(gv.item_id)
+    assert p.group_id and p.show_points

@@ -15,18 +15,18 @@ from .render import export
 def roots(project: Project, book: Workbook) -> list:
     """Sheets that hold the original data: read by a recipe and written by none."""
     written = {sid for o in project.operations for sid, _ in o.outputs}
-    read = {o.sheet_id for o in project.operations}
+    read = {o.sheet_id for o in project.operations if o.kind != "global"}
     return [s for s in book.sheets if s.id in read and s.id not in written]
 
 
 def recipes(project: Project, book: Workbook) -> list:
     here = {s.id for s in book.sheets}
-    return [o for o in project.operations if o.sheet_id in here]
+    return [o for o in project.operations if o.sheet_id in here and o.kind != "global"]  # a global fit is about several data sets
 
 
 def graphs(project: Project, book: Workbook) -> list:
     """Graphs that show only this workbook."""
-    here = {s.id for s in book.sheets}
+    here = {s.id for s in book.sheets} - {sid for o in project.operations if o.kind == "global" for sid, _ in o.outputs}
     out = []
     for g in project.graphs:
         used = {p.sheet_id for la in g.layers for p in la.plots}

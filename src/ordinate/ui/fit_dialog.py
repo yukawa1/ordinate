@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from ..core import fitting as ft
 from ..core.formula import FormulaError
+from .compare_dialog import CompareDialog
 
 CUSTOM = "Custom function…"
 
@@ -57,6 +58,8 @@ class FitDialog(QDialog):
         guess.setAutoDefault(False)
         run.setDefault(True)
         guess.clicked.connect(self.guess)
+        comp = QPushButton("Compare functions…", autoDefault=False)
+        comp.clicked.connect(self.compare)
         run.clicked.connect(self.run)
         self.text = QPlainTextEdit(readOnly=True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
@@ -79,6 +82,7 @@ class FitDialog(QDialog):
         v.addWidget(self.table, 1)
         h = QHBoxLayout()
         h.addWidget(guess)
+        h.addWidget(comp)
         h.addWidget(run)
         v.addLayout(h)
         self.fig = Figure(facecolor="white", layout="constrained")
@@ -106,6 +110,21 @@ class FitDialog(QDialog):
         self.choose()
         if settings:
             self.load(settings)
+
+    def compare(self):
+        try:
+            x, y, s = self._data()
+        except ValueError:
+            return self._fail("X from / to must be numbers")
+        if len(x) < 4:
+            return self._fail("there are too few points to compare functions")
+        k = self.kind.currentText()
+        d = CompareDialog(self, x, y, s, self.abs_err.isChecked(), self.title, self.expr.text() if k == CUSTOM and self.model else "",
+                          [(k, self.npeaks.value())] if k.startswith("Multiple") else [])
+        if d.exec() and d.chosen:
+            limit = lambda w: float(w.text()) if w.text().strip() else None
+            self.load({**d.chosen, "lo": limit(self.lo), "hi": limit(self.hi), "use_err": self.use_err.isChecked(), "abs_err": self.abs_err.isChecked(),
+                       "robust": self.robust.currentData()})
 
     def settings(self) -> dict:
         """The recipe of the current result, to repeat it when the data changes."""

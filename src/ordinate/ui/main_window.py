@@ -6,21 +6,22 @@ import sys
 import numpy as np
 from PySide6.QtCore import QSize, QStandardPaths, Qt
 from PySide6.QtGui import QAction, QColor, QFontDatabase, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QInputDialog, QMainWindow, QMenu, QMessageBox,
-                               QPlainTextEdit, QProgressDialog, QSizePolicy, QTextEdit, QToolButton, QTreeWidget, QTreeWidgetItem, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QMainWindow, QMenu, QMessageBox,
+                               QPlainTextEdit, QProgressDialog, QSizePolicy, QTextEdit, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import __version__
 from ..core import analysis, batch, operations, templates, worksheet
 from ..core import peaks as pk
 from ..core.importers import export_csv, import_file
 from ..core.model import Graph, Plot, Project, Workbook, cell_text
-from ..core.render import PALETTE, plot_label, plots_for
+from ..core.render import PALETTE, STAT, groupings, plot_label, plots_for
 from .console import Console
 from .dialogs import SIMPLE_KINDS, BatchDialog, CombineDialog, FilterDialog, MergeDialog, ask_params
 from .document import Document
 from .find_dialog import FindDialog
 from .fit_dialog import FitDialog
 from .gallery import Gallery
+from .global_dialog import GlobalDialog
 from .graph_view import GraphView
 from .inspector import Inspector
 from .measure import curve_data
@@ -36,7 +37,8 @@ DATA = "Data (*.csv *.txt *.dat *.tsv *.asc *.xlsx *.xlsm);;All files (*)"
 K = QKeySequence.StandardKey
 PLOTS = [("Line", "line", "single"), ("Scatter", "scatter", "single"), ("Line + symbol", "line+symbol", "single"),
          ("Step", "step", "single"), ("Area", "area", "single"), ("Column", "column", "single"), None,
-         ("Histogram", "histogram", "single"), ("Box", "box", "single"), ("Violin", "violin", "single"), None,
+         ("Histogram", "histogram", "single"), ("Box", "box", "single"), ("Violin", "violin", "single"),
+         ("Mean with error bars", "meanbar", "single"), ("Data points", "strip", "single"), None,
          ("Double Y", "line", "double_y"), ("Stacked panels", "line", "panels"), ("Side-by-side panels", "line", "side"),
          ("Contour (XYZ)", "contour", "single")]
 MORE = [("Grid of Panels", "line", "grid"), None, ("Heatmap (XYZ)", "heatmap", "single"), ("Bubble (XY + size)", "bubble", "single"),
@@ -214,6 +216,8 @@ class MainWindow(QMainWindow):
         self._act(m, "Show All Data", lambda: self._graph_view().rescale())
         m = am = bar.addMenu("&Analysis")
         self._act(m, "Curve Fit…", self.fit, "Ctrl+Y" if sys.platform == "darwin" else "Ctrl+Shift+Y")
+        self._act(m, "Compare Functions…", lambda: self.fit(True))
+        self._act(m, "Global Fit…", self.global_fit)
         self._act(m, "Peak Analyzer…", self.peaks)
         m.addSeparator()
         for op in analysis.OPS:
@@ -246,6 +250,7 @@ class MainWindow(QMainWindow):
             m.addAction(d.toggleViewAction())
         self._template_menus()
         m = bar.addMenu("&Help")
+        self._act(m, "Licenses", self.licenses)
         self._act(m, "About Ordinate", self.about).setMenuRole(QAction.MenuRole.AboutRole)
         tb = self.addToolBar("Main")
         tb.setObjectName("main")
@@ -272,7 +277,7 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         button("graph", "New graph", self.new_graph, True).setObjectName("newgraph")
         tb.addSeparator()
-        button("fit", "Fit", self.fit, True)
+        button("fit", "Fit", lambda: self.fit(), True)
         button("analysis", "Analysis", am, True)
         button("stats", "Statistics", sm, True)
         gap = QWidget()
@@ -833,7 +838,7 @@ class MainWindow(QMainWindow):
             p, g = self.inspector.plot, self.view.graph
             if p is None:
                 raise ValueError("This graph has no curves")
-            if p.kind in ("histogram", "box", "violin", "contour", "band", "heatmap", "scatter3d", "line3d", "surface"):
+            if p.kind in ("histogram", *STAT, "contour", "band", "heatmap", "scatter3d", "line3d", "surface"):
                 raise ValueError("Choose a line or scatter curve in the Graph settings panel first")
             s = self.doc.project.sheet(p.sheet_id)
             y = s.column(p.y_id) if s else None
@@ -899,6 +904,15 @@ class MainWindow(QMainWindow):
         if op is None:
             return
         pr = self.doc.project
+        if op.kind == "global":
+            d = GlobalDialog(self, pr, op.params["sets"], op.params)
+            if not (d.exec() and d.result):
+                return
+            op.params, op.error = d.settings(), ""
+            operations.write_global(pr, op, d.result)
+            op.stamp = operations.stamp(op, operations.inputs(pr, op))
+            self.doc.commit("Change parameters")
+            return
         x, y, err = operations.inputs(pr, op)
         if op.kind == "fit":
             d = FitDialog(self, x, y, err, op.label, settings=op.params)
@@ -1006,6 +1020,12 @@ class MainWindow(QMainWindow):
         cols = cols or [c for c in v.sheet.columns if c.role == "Y" and not c.is_text]
         if not cols:
             raise ValueError("Select one or more columns with numbers")
+        by = groupings(v.sheet, v.selected())
+        if len(cols) == 1 and by and any(c.is_text for c in v.selected()):      # values in one column, group names in another
+            y, g = cols[0].usable(), by[0]
+            names = np.array([g.text(i) if i < len(g.values) else "" for i in range(len(y))])
+            self.write_log(f"{name}: {cols[0].label} by {g.label}\n\n" + f([(n, y[names == n]) for n in dict.fromkeys(names.tolist()) if n]))
+            return
         self.write_log(f"{name}\n\n" + f([(c.label, c.usable()) for c in cols]))
 
     def peaks(self):
@@ -1042,7 +1062,72 @@ class MainWindow(QMainWindow):
         self.write_log(f"Peak Analyzer: {y.label}, {settings['shape']}\n\n" + "\n".join(lines) + (f"\n\nR-square {r.fit.r2:.6f}" if r.fit else ""))
         self.show_item(g.id)
 
-    def fit(self):
+    def _curves(self) -> list:
+        """What a global fit can use: (sheet, x, y, error column, label, layer number, color, starts ticked)."""
+        pr, out = self.doc.project, []
+        if isinstance(self.view, GraphView):
+            made = {sid for o in pr.operations for sid, _ in o.outputs}
+            n = 0
+            for k, la in enumerate(self.view.graph.layers):
+                for p in la.plots:
+                    color = p.color or PALETTE[n % len(PALETTE)]
+                    n += 1
+                    if p.kind in ("line", "scatter", "line+symbol", "step", "column") and p.sheet_id not in made and curve_data(pr, p):
+                        s = pr.sheet(p.sheet_id)
+                        out.append((s, s.column(p.x_id) if p.x_id else None, s.column(p.y_id), s.column(p.yerr_id) if p.yerr_id else None,
+                                    plot_label(p, pr), k, color))
+        else:
+            v = self._book_view()
+            picked = [c for c in v.selected() if c.role == "Y" and not c.is_text]
+            for y in picked if len(picked) > 1 else [c for c in v.sheet.columns if c.role == "Y" and not c.is_text]:
+                x = v.sheet.x_for(y)
+                if x is None or not x.is_text:
+                    out.append((v.sheet, x, y, v.sheet.err_for(y), y.label, 0, PALETTE[len(out) % len(PALETTE)]))
+        out = [c for c in out if np.isfinite(c[2].usable()).any()]
+        seen: dict = {}
+        for c in out:
+            seen.setdefault((c[0].id, c[2].id), c)
+        return list(seen.values())
+
+    def global_fit(self):
+        curves = self._curves()
+        if len(curves) < 2:
+            raise ValueError("A global fit needs at least two curves. Click a graph that shows them, or select their Y columns.")
+        sets, used = [], set()
+        for s, x, y, e, label, *_ in curves:
+            name, n = label, 2
+            while name in used:
+                name, n = f"{label} {n}", n + 1
+            used.add(name)
+            sets.append([s.id, x.id if x else None, y.id, e.id if e else None, name])
+        d = GlobalDialog(self, self.doc.project, sets)
+        if d.exec() and d.result:
+            self.add_global(d.result, d.settings(), {(c[0].id, c[2].id): c[5:7] for c in curves})
+
+    def add_global(self, r, params, where):
+        pr = self.doc.project
+        g = self.view.graph if isinstance(self.view, GraphView) else None
+        op = operations.add_global(pr, r, params)
+        sid, ids = op.outputs[1]
+        if g is None:
+            g = pr.new_graph()
+            for s, x, y, e, _ in params["sets"]:
+                g.layers[0].plots.append(Plot("scatter", s, x, y, yerr_id=e, color=where[s, y][1]))
+        else:
+            n = 0
+            for la in g.layers:         # new curves must not change the colors of those in later layers
+                for p in la.plots:
+                    p.color = p.color or PALETTE[n % len(PALETTE)]
+                    n += 1
+        for k, (s, _, y, _, _) in enumerate(params["sets"]):
+            layer, color = where[s, y]
+            g.layers[layer].plots.append(Plot("line", sid, ids[2 * k], ids[2 * k + 1], color=color, line_width=2, in_legend=False))
+        gid = g.id
+        self.doc.commit("Global fit")
+        self.write_log(r.report())
+        self.show_item(gid)
+
+    def fit(self, compare=False):
         s, x, y, err, g, k = self.current_curve()
         xv, yv = self._xy(x, y)
         n = min(len(xv), len(yv))
@@ -1052,6 +1137,10 @@ class MainWindow(QMainWindow):
         if g is not None and None not in (g.layers[k].x.min, g.layers[k].x.max):
             lim = tuple(sorted((g.layers[k].x.min, g.layers[k].x.max)))
         d = FitDialog(self, xv, yv, err.numbers() if err else None, y.label, lim)
+        if compare:
+            d.compare()
+            if d.result is None:
+                return
         if d.exec() and d.result:
             self.add_fit(d.result, s, x, y, err, g, k, d.settings())
 
@@ -1083,7 +1172,19 @@ class MainWindow(QMainWindow):
             with open(path, encoding="utf-8") as fh:
                 self.console.run(fh.read(), echo=f"Running {os.path.basename(path)}")
 
+    def licenses(self):
+        path = os.path.join(getattr(sys, "_MEIPASS", ""), "THIRD-PARTY-LICENSES.txt")
+        if not hasattr(sys, "_MEIPASS") or not os.path.exists(path):
+            raise ValueError("The packaged app lists the licenses of its parts here. Ordinate itself is under the MIT license.")
+        d = QDialog(self, windowTitle="Licenses")
+        d.resize(760, 640)
+        with open(path, encoding="utf-8") as fh:
+            text = QPlainTextEdit(fh.read(), readOnly=True)
+        text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        QVBoxLayout(d).addWidget(text)
+        d.exec()
+
     def about(self):
         QMessageBox.about(self, "About Ordinate", f"<b>Ordinate {__version__}</b><p>Open-source scientific graphing and data analysis."
-                          "<p>MIT license. Built with Qt, NumPy, SciPy and matplotlib."
+                          "<p>MIT license. Built with Qt (LGPL version 3), NumPy, SciPy and matplotlib; see Help &gt; Licenses."
                           "<p>Not affiliated with OriginLab Corporation.")

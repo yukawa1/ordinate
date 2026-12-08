@@ -7,25 +7,38 @@ Native Qt desktop app. Not affiliated with OriginLab Corporation.
 
 ## Install
 
-Packages are on the Releases page.
+### Ready-made packages
+
+If there is a release yet, its packages are on the [Releases page](https://github.com/yukawa1/ordinate/releases).
 
 - **macOS**: open the `.dmg` and drag Ordinate to Applications. The app is not notarized: if macOS refuses to open it the first time, go to System Settings > Privacy & Security and choose Open Anyway.
-- **Linux** (Ubuntu 22.04 or newer on x86_64, 24.04 on arm64, or similar): unpack the `.tar.gz` and run `ordinate/install.sh`.
+- **Ubuntu and Debian** (Ubuntu 22.04 or Debian 12 and newer on x86_64; Ubuntu 24.04 or Debian 13 on arm64): download the `.deb`, then `sudo apt install ./ordinate_*.deb`. To remove it: `sudo apt remove ordinate`.
+- **Other Linux** (Ubuntu 22.04 or newer on x86_64, 24.04 on arm64, or similar): unpack the `.tar.gz` and run `ordinate/install.sh`.
 
-On a minimal Linux you may need `sudo apt install libxcb-cursor0 libegl1`.
+### From source (Linux and macOS)
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first, then:
+
+    git clone https://github.com/yukawa1/ordinate.git
+    cd ordinate
+    ./install.sh
+
+On a minimal Linux you may also need `sudo apt install libxcb-cursor0 libegl1`.
 
 ![The New graph window](docs/new-graph.png)
 
-## What works (0.1)
+## What works (0.2)
 
 - **Workbooks**: sheets, X/Y/Z/error column roles, long names and units, live column formulas (`col(A)*2 + sin(col(B))`), copy/paste with Excel
 - **Import** CSV, text and Excel, or drag a file in. **Export** PDF, SVG, PNG, TIFF, CSV
 - **Graphs**: line, scatter, error bars, step, area, column, histogram, box, violin, contour, heatmap, bubble, polar, 3D scatter, line and surface, double Y, inset layers, axis breaks, reference lines
 - **Error bars** in X and Y, also asymmetric. **Dates and times** as a real time axis. Number formats, ticks and a second scale by formula
+- **Grouped statistics graphs**: boxes, violins, means and data points by group, with significance marks
 - **Panels**: several plots stacked, side by side or in a grid; combine existing graphs onto one page; shared axes
 - **Worksheet tools**: find and replace, filter rows, transpose, stack columns, merge sheets, drag columns onto a graph
 - **Edit on the page**: drag the legend, titles, text and layers anywhere; text, arrows, lines, rectangles and ellipses; double-click to edit, right-click for options
 - **Curve fitting**: 17 functions, multi-peak fits, your own function, bounds, fixed parameters, weights, 95 % bands, residuals, robust fits that resist outliers
+- **Global fits** of several data sets with shared parameters; **compare functions** by AICc, BIC and F tests
 - **Peak Analyzer**: baseline, peak finding (also hidden peaks), and fitting or integrating, edited with the mouse
 - **Crash recovery**: unsaved work is backed up every 30 seconds
 - **Analysis**: smoothing, filters, derivative, integral, interpolation, FFT, baseline, peak finding, normalization
@@ -40,7 +53,7 @@ On a minimal Linux you may need `sudo apt install libxcb-cursor0 libegl1`.
 
 ## Not yet
 
-Origin `.opj`/`.opju` files, FITS and HDF5 import, global fits.
+Origin `.opj`/`.opju` files, FITS and HDF5 import.
 
 ## Run from source
 
@@ -65,5 +78,5 @@ For arm64 use `linux/arm64` and `--build-arg BASE=ubuntu:24.04`.
 
 ## License
 
-MIT. The packaged apps also contain Qt for Python (LGPL v3) and other open-source libraries under their own licenses.
+MIT. The packaged apps also contain Qt for Python (LGPL v3) and other open-source libraries under their own licenses; the list is in `THIRD-PARTY-LICENSES.txt` in each package and under Help > Licenses.
 See [CONTRIBUTING.md](CONTRIBUTING.md) to help.

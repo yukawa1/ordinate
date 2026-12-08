@@ -674,3 +674,119 @@ def test_find_and_replace_core():
     assert ws.find(s, "alpha", s.columns) == [(t, [0, 2])]
     assert ws.find(s, "alpha", s.columns, case=True) == []
     assert ws.replaced("a.b a.b", "A.B", r"\1") == r"\1 \1"
+
+
+def _decays():
+    r, x = np.random.default_rng(0), np.linspace(0, 10, 60)
+    return [(x, .5 + a * np.exp(-x / 2.5) + r.normal(0, .05, 60), None) for a in (1, 3, 8)]
+
+
+def test_global_fit():
+    from ordinate.core import globalfit as gf
+    m, sets, names = ft.MODELS["Exponential decay"], _decays(), ["a", "b", "c"]
+    r = gf.fit(m, sets, names, [True, False, True])
+    assert len(r.whole.values) == 5 and r.whole.dof == 175
+    assert abs(r.parts[0].values[2] - 2.5) < 4 * r.parts[0].errors[2] and len({p.values[2] for p in r.parts}) == 1
+    assert [p.values[1] for p in r.parts] == pytest.approx([1, 3, 8], abs=.15)
+    # against scipy
+    X = np.arange(180.)
+    f = lambda i, y0, t, *A: np.concatenate([y0 + a * np.exp(-sets[0][0] / t) for a in A])
+    v, c = optimize.curve_fit(f, X, np.concatenate([s[1] for s in sets]), [.4, 2, 1, 1, 1])
+    got = r.parts[0]
+    assert [got.values[0], got.values[2]] == pytest.approx(v[:2], rel=1e-5)
+    assert [got.errors[0], got.errors[2]] == pytest.approx(np.sqrt(np.diag(c))[:2], rel=1e-3)
+    alone = gf.fit(m, sets, names, [False] * 3)      # nothing shared: the same as fitting each alone
+    for p, s in zip(alone.parts, sets):
+        assert p.values == pytest.approx(ft.fit(m, s[0], s[1], p.values).values, rel=1e-5)
+    assert "about as well" in r.test and "differ" in gf.fit(m, sets, names, [True, True, True]).test
+    k = gf.fit(m, sets, names, [False] * 3, [0.5, None, None], [True, False, False])
+    assert all(p.values[0] == .5 and p.errors[0] == 0 for p in k.parts)
+    with pytest.raises(ValueError, match="fixed"):
+        gf.fit(m, sets, names, [False] * 3, None, [True, False, False])
+
+
+def test_global_fit_is_live(tmp_path):
+    from ordinate.core import batch, operations as ops
+    pr = Project()
+    s = pr.new_book(empty=True).sheets[0]
+    cols = []
+    for x, y, _ in _decays():
+        cols.append((s.add(x, "X"), s.add(y)))
+    par = {"sets": [[s.id, x.id, y.id, None, y.name] for x, y in cols], "kind": "Exponential decay", "shared": [True, False, True]}
+    op = ops.add_global(pr, ops.run_global(par, [a for x, y in cols for a in (x.values, y.values, None)]), par)
+    table = pr.sheet(op.outputs[0][0])
+    assert [c.long_name for c in table.columns][:3] == ["Data set", "y0", "y0 error"]
+    before = table.columns[3].values.copy()
+    cols[0][1].values = cols[0][1].values * 2
+    pr.recalculate()
+    assert not op.error and table.columns[3].values[0] != before[0]
+    pr.save(str(tmp_path / "p.ordx"))
+    q = Project.load(str(tmp_path / "p.ordx"))
+    q.recalculate()
+    assert q.operations[0].kind == "global" and not q.operations[0].error
+    assert batch.recipes(pr, pr.books[0]) == [] and batch.roots(pr, pr.books[0]) == []
+    s.columns.remove(cols[1][1])
+    pr.recalculate()
+    assert "deleted" in op.error
+
+
+def test_compare_functions():
+    from ordinate.core import compare as cp
+    x = np.linspace(0, 10, 80)
+    y = 1 + 2 * x + np.random.default_rng(3).normal(0, .4, 80)
+    names = ["Linear", "Polynomial, order 2", "Gaussian", "Sine"]
+    out = cp.compare([cp.Candidate(k) for k in names] + [cp.Candidate("c", expr="a*x"), cp.Candidate("c", expr="q*nothing(")], x, y)
+    assert out[0].kind == "Linear" and sum(c.weight for c in out) == pytest.approx(1) and out[-1].problem
+    a, b = (next(c for c in out if c.kind == k).result for k in names[:2])
+    f = (a.chi2 - b.chi2) / (b.chi2 / 77)
+    assert f"p = {stats.f.sf(f, 1, 77):.4g}, not worth it" in cp.f_tests(out)[0]
+    n, k = 80, 3
+    assert out[0].aicc == pytest.approx(n * np.log(a.chi2 / n) + 2 * k + 2 * k * (k + 1) / (n - k - 1))
+    assert cp.compare([cp.Candidate("Linear")], x[:3], y[:3])[0].problem
+
+
+def _grouped():
+    pr = Project()
+    s = pr.new_book(empty=True).sheets[0]
+    r = np.random.default_rng(1)
+    s.add(np.repeat(["a", "b", "c"], 20), "X", "Drug")
+    s.add(np.tile(["m", "f"], 30), "Label", "Sex")
+    s.add(np.concatenate([r.normal(m, 1, 20) for m in (5, 5, 9)]), "Y", "Effect")
+    return pr, s
+
+
+@pytest.mark.parametrize("kind", ["box", "violin", "meanbar", "strip"])
+def test_grouped_statistics(kind):
+    from ordinate.core.render import plots_for
+    pr, s = _grouped()
+    for cols, n_legend in (([], 0), (s.columns, 2)):
+        plots = plots_for(s, cols, kind)
+        assert [p.group_id for p in plots] == [s.columns[0].id] and bool(plots[0].split_id) == bool(n_legend)
+        g = pr.new_graph("single", 1)
+        g.layers[0].plots += plots
+        g.layers[0].signif = "welch"
+        axes, fig = _drawn(pr, g)
+        assert [t.get_text() for t in axes[0].get_xticklabels()] == ["a", "b", "c"]
+        assert axes[0].get_xlabel() == "Drug" and axes[0].get_ylabel() == "Effect"
+        stars = [t.get_text() for t in axes[0].texts if t.get_text().startswith("*")]
+        assert stars == (["***", "***"] if not n_legend else [])
+        leg = axes[0].get_legend()
+        assert (len(leg.get_texts()) if leg else 0) == n_legend
+    # masked and missing values are left out
+    s.columns[2].values = np.where(np.arange(60) < 20, np.nan, s.columns[2].values)
+    assert [t.get_text() for t in _drawn(pr, pr.graphs[0])[0][0].get_xticklabels()] == ["b", "c"]
+
+
+def test_mean_bars_and_ungrouped_names():
+    from ordinate.core.render import plots_for
+    pr = Project()
+    s = pr.new_book(empty=True).sheets[0]
+    a, b = s.add(np.array([1., 2, 3, 4]), "Y", "same"), s.add(np.array([2., 4, 6, 8]), "Y", "same")
+    g = pr.new_graph("single", 1)
+    g.layers[0].plots += plots_for(s, [a, b], "meanbar")
+    ax = _drawn(pr, g)[0][0]
+    assert [p.get_height() for p in ax.patches] == [2.5, 5] and len(ax.get_xticks()) == 2
+    for how, half in (("sd", a.values.std(ddof=1)), ("sem", stats.sem(a.values)), ("ci", stats.sem(a.values) * stats.t.ppf(.975, 3))):
+        g.layers[0].plots[0].spread = how
+        seg = _drawn(pr, g)[0][0].collections[0].get_segments()[0]
+        assert seg[1][1] - seg[0][1] == pytest.approx(2 * half)

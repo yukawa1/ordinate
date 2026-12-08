@@ -6,7 +6,7 @@ import json
 
 import numpy as np
 
-from . import analysis, fitting, peaks, region
+from . import analysis, fitting, globalfit, peaks, region
 from .model import Column, Operation, Project, Sheet, cell_text, to_array
 
 MEASURES = {"Integrate": "Integrals", "Statistics": "Region statistics", "Find peaks": "Region peaks"}
@@ -14,16 +14,22 @@ MEASURES = {"Integrate": "Integrals", "Statistics": "Region statistics", "Find p
 
 # -- input --------------------------------------------------------------------------
 def inputs(project: Project, op: Operation):
-    """(x, y, errors or None) without masked points."""
-    s = project.sheet(op.sheet_id)
-    y = s.column(op.y_id) if s else None
-    x = s.column(op.x_id) if s and op.x_id else None
-    if y is None or (op.x_id and x is None):
+    """(x, y, errors or None) without masked points. A global fit: the same for each data set, in one long list."""
+    if op.kind == "global":
+        return [a for one in op.params["sets"] for a in curve(project, *one[:4])]
+    return curve(project, op.sheet_id, op.x_id, op.y_id, op.err_id)
+
+
+def curve(project: Project, sheet_id, x_id, y_id, err_id):
+    s = project.sheet(sheet_id)
+    y = s.column(y_id) if s else None
+    x = s.column(x_id) if s and x_id else None
+    if y is None or (x_id and x is None):
         raise ValueError("the source data was deleted")
     if x is not None and x.is_text:
         raise ValueError("the X column contains text")
     yv = y.usable()
-    e = s.column(op.err_id) if op.err_id else None
+    e = s.column(err_id) if err_id else None
     return (x.usable() if x else np.arange(1, len(yv) + 1, dtype=float)), yv, e.numbers() if e else None
 
 
@@ -140,6 +146,81 @@ def add_fit(project: Project, r, params, sheet, x, y, err=None) -> Operation:
         op.outputs.append([s.id, [c.id for c in s.columns]])
     op.note_id = project.new_note("", "Fit").id
     write_fit(project, op, r)
+    op.stamp = stamp(op, inputs(project, op))
+    project.operations.append(op)
+    return op
+
+
+# -- global fits --------------------------------------------------------------------
+def run_global(p: dict, data) -> globalfit.GlobalResult:
+    sets = []
+    for x, y, err in zip(data[::3], data[1::3], data[2::3]):
+        n = min(len(x), len(y))
+        x, y = x[:n], y[:n]
+        ok = np.ones(n, bool)
+        if p.get("lo") is not None:
+            ok &= x >= p["lo"]
+        if p.get("hi") is not None:
+            ok &= x <= p["hi"]
+        if err is not None and p.get("use_err"):
+            err = np.concatenate([err[:n], np.full(max(0, n - len(err)), np.nan)])[ok]
+        else:
+            err = None
+        sets.append((x[ok], y[ok], err))
+    limits = [None if p.get(key) is None else [d if v is None else v for v in p[key]] for key, d in (("lower", -np.inf), ("upper", np.inf))]
+    return globalfit.fit(build_model(p), sets, [one[4] for one in p["sets"]], p["shared"], p.get("start"), p.get("fixed"), *limits,
+                         bool(p.get("abs_err")), p.get("values"))
+
+
+def write_global(project: Project, op: Operation, r: globalfit.GlobalResult) -> None:
+    op.params = {**op.params, "values": r.whole.values.tolist()}
+    (sid, ids), (cid, curves) = op.outputs
+    s, names = project.sheet(sid), r.model.params
+    ids = list(ids)
+    if s is not None:
+        while len(ids) < 1 + 2 * len(names):      # another function can have more parameters
+            c = s.add((), "yErr" if len(ids) % 2 == 0 else "Y")
+            c.owner = op.id
+            ids.append(c.id)
+        op.outputs = [[sid, ids], [cid, curves]]
+        table = [("Data set", to_array(list(r.labels)))]
+        for j, name in enumerate(names):
+            table += [(name, np.array([p.values[j] for p in r.parts])), (f"{name} error", np.array([p.errors[j] for p in r.parts]))]
+        table += [("", np.array([], float))] * (len(ids) - len(table))
+        for i, (name, vals) in zip(ids, table):
+            c = s.column(i)
+            if c is not None:
+                c.long_name, c.values = name, vals
+    s = project.sheet(cid)
+    for k, p in enumerate(r.parts):
+        grid = np.linspace(p.x.min(), p.x.max(), 500)
+        with np.errstate(all="ignore"):
+            both = grid, p.predict(grid)
+        for i, vals in zip(curves[2 * k:2 * k + 2], both):
+            c = s.column(i) if s else None
+            if c is not None:
+                c.values = vals
+    op.summary = {"r2": float(r.whole.r2)}
+    note = project.item(op.note_id) if op.note_id else None
+    if note is not None:
+        note.text = r.report()
+
+
+def add_global(project: Project, r: globalfit.GlobalResult, params: dict) -> Operation:
+    first = params["sets"][0]
+    book = project.book_of(first[0])
+    op = Operation("global", "Global fit", dict(params), first[0], first[1], first[2], first[3], f"{len(r.labels)} data sets")
+    s = book.add_sheet("Global fit parameters")
+    s.add((), "X").owner = op.id
+    c = book.add_sheet("Global fit curves")
+    for sid, x_id, y_id, _, label in params["sets"]:
+        src = project.sheet(sid)
+        x, y = src.column(x_id) if x_id else None, src.column(y_id)
+        _own(c.add((), "X", x.label if x else "Row", x.units if x else ""), op, x)
+        _own(c.add((), "Y", f"Fit {label}", y.units), op, None)
+    op.outputs = [[s.id, [s.columns[0].id]], [c.id, [q.id for q in c.columns]]]
+    op.note_id = project.new_note("", "Global fit").id
+    write_global(project, op, r)
     op.stamp = stamp(op, inputs(project, op))
     project.operations.append(op)
     return op
@@ -262,6 +343,8 @@ def add_peaks(project: Project, r: peaks.Result, params: dict, sheet, x, y, err=
 
 # -- keeping up to date -------------------------------------------------------------
 def run(project: Project, op: Operation, data) -> None:
+    if op.kind == "global":
+        return write_global(project, op, run_global(op.params, data))
     x, y, err = data
     if op.kind == "fit":
         write_fit(project, op, run_fit(op.params, x, y, err))

@@ -34,9 +34,9 @@ def picture(kind, layout="single"):
         t = np.linspace(0, 360, 200 if kind == "polar" else 40)
         s.add(t, "X")
         s.add(1 + np.cos(np.radians(t) * 4))
-    elif kind in ("histogram", "box", "violin"):
+    elif kind in ("histogram", "box", "violin", "meanbar", "strip"):
         for k in range(1 if kind == "histogram" else 3):
-            s.add(rng.normal(k, 1 + k * .3, 300))
+            s.add(rng.normal(k + (4 if kind == "meanbar" else 0), 1 + k * .3, 16 if kind in ("meanbar", "strip") else 300))
     elif kind == "column":
         s.add(np.arange(5), "X")
         s.add([3, 5, 4, 7, 6])

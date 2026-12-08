@@ -15,7 +15,7 @@ from ..core.render import KINDS, plot_label, plots_for
 
 # Plot types that need only X and Y, so any of them can be turned into another.
 BATCH_TYPES = (".csv", ".txt", ".dat", ".tsv", ".asc", ".xlsx", ".xlsm")
-SIMPLE_KINDS = ["line", "scatter", "line+symbol", "step", "area", "column", "histogram", "box", "violin"]
+SIMPLE_KINDS = ["line", "scatter", "line+symbol", "step", "area", "column", "histogram", "box", "violin", "meanbar", "strip"]
 
 
 class LayerContents(QDialog):

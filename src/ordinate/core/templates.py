@@ -7,7 +7,7 @@ import re
 
 from .model import Graph, Layer
 
-PLOT = ("kind", "color", "line_width", "line_style", "marker", "marker_size", "alpha", "cmap")
+PLOT = ("kind", "color", "line_width", "line_style", "marker", "marker_size", "alpha", "cmap", "show_points", "spread")
 LAYER = ("legend", "legend_loc", "legend_pos", "legend_size", "legend_columns", "legend_frame", "degrees", "north", "elev", "azim")
 PLACE = ("rect", "title_pos")
 AXIS = ("scale", "grid", "reverse", "show_label", "format", "decimals", "tick_dir", "tick_len", "tick_size", "angle", "minor", "numbers", "opposite")
