@@ -4,12 +4,21 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ordinate"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open-source desktop app for scientific graphing and data analysis"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
-dependencies = ["PySide6-Essentials>=6.7", "numpy>=2.0", "scipy>=1.13", "matplotlib>=3.9", "openpyxl>=3.1"]
+dependencies = [
+    "matplotlib>=3.9", "openpyxl>=3.1",
+    "PySide6-Essentials>=6.7; sys_platform != 'linux' or platform_machine != 'x86_64'",
+    "numpy>=2.0; sys_platform != 'linux' or platform_machine != 'x86_64'",
+    "scipy>=1.13; sys_platform != 'linux' or platform_machine != 'x86_64'",
+    # Newer ones need a processor with SSE4.2 and POPCNT, which older PCs and many virtual machines lack.
+    "PySide6-Essentials>=6.7,<6.10; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "numpy>=2.0,<2.4; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "scipy>=1.13,<1.17; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [project.gui-scripts]
 ordinate = "ordinate.__main__:main"

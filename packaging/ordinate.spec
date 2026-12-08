@@ -15,5 +15,5 @@ exe = EXE(PYZ(a.pure), a.scripts, exclude_binaries=True, name="Ordinate" if sys.
 coll = COLLECT(exe, a.binaries, a.datas, name="ordinate")
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="Ordinate.app", icon=str(root / "packaging/ordinate.icns"), bundle_identifier="org.ordinate.Ordinate",
-                 version="0.2.0", info_plist={"NSHighResolutionCapable": True, "CFBundleDocumentTypes": [
+                 version="0.2.1", info_plist={"NSHighResolutionCapable": True, "CFBundleDocumentTypes": [
                      {"CFBundleTypeName": "Ordinate project", "CFBundleTypeExtensions": ["ordx"], "CFBundleTypeRole": "Editor"}]})
