@@ -9,8 +9,9 @@ permissions:
 jobs:
   macos:
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-14, macos-15-intel]
+        os: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +22,7 @@ jobs:
         with: { name: "package-${{ matrix.os }}", path: dist/*.dmg }
   linux:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, base: "ubuntu:22.04" }
